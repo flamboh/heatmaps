@@ -24,6 +24,10 @@ Both sources expose the same interface:
 - Add `/total` for the exact America/Los_Angeles period displayed by the chart as
   `{"total": 8167, "from": "2025-07-13", "to": "2026-07-15"}`. GitHub totals
   are contributions, not only commits.
+- Add `/days` for the per-day data behind the chart, so you can draw your own:
+  `{"from": "2025-07-13", "to": "2026-07-15", "days": [{"date": "2025-07-13", "count": 6, "level": 2}]}`.
+  `days` covers every America/Los_Angeles date in the period, oldest first.
+  `level` is the chart's color step from 0 (no activity) to 4 (most).
 
 All images accept `display=full|dates|minimal`. `full` includes labels, totals,
 attribution, and the legend; `dates` omits the footer; `minimal` returns only the
@@ -36,7 +40,7 @@ tile grid.
 - One renderer supplies identical layouts, display modes, SVG/PNG output, and
   source-specific red or green palettes.
 - Source-isolated daily aggregates are stored in Workers KV. Rendered images and
-  streak and total responses are cached at the edge for six hours.
+  JSON responses are cached at the edge for six hours.
 
 See [DEPLOY.md](DEPLOY.md) to deploy your own instance.
 

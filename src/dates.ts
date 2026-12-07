@@ -33,6 +33,18 @@ export interface CalendarTotal {
   to: string;
 }
 
+export interface CalendarDay {
+  date: string;
+  count: number;
+  level: number;
+}
+
+export interface CalendarDays {
+  from: string;
+  to: string;
+  days: CalendarDay[];
+}
+
 export function getCalendarRange(now: Date): CalendarRange {
   const end = dateFromKey(toDateKey(unixNow(now)));
   const start = new Date(end);
@@ -59,6 +71,23 @@ export function getCalendarTotal(
   }
 
   return { total, from, to };
+}
+
+export function getCalendarDays(
+  counts: Record<string, number>,
+  now: Date,
+): CalendarDays {
+  const { start, end } = getCalendarRange(now);
+  const thresholds = getThresholds(Object.values(counts));
+  const days: CalendarDay[] = [];
+
+  for (let date = start; date <= end; date = addUtcDays(date, 1)) {
+    const key = dateKey(date);
+    const count = counts[key] ?? 0;
+    days.push({ date: key, count, level: getLevel(count, thresholds) });
+  }
+
+  return { from: dateKey(start), to: dateKey(end), days };
 }
 
 export function toDateKey(unixSeconds: number): string {
@@ -95,6 +124,25 @@ export function addUtcDays(date: Date, days: number): Date {
 
 export function unixNow(date: Date): number {
   return Math.floor(date.getTime() / 1000);
+}
+
+function getThresholds(values: number[]): [number, number, number] {
+  const nonzero = values.filter((value) => value > 0).sort((a, b) => a - b);
+  if (nonzero.length === 0) return [1, 2, 3];
+  return [0.25, 0.5, 0.75].map(
+    (quantile) => nonzero[Math.floor((nonzero.length - 1) * quantile)] ?? 1,
+  ) as [number, number, number];
+}
+
+function getLevel(
+  count: number,
+  [low, medium, high]: [number, number, number],
+): number {
+  if (count === 0) return 0;
+  if (count <= low) return 1;
+  if (count <= medium) return 2;
+  if (count <= high) return 3;
+  return 4;
 }
 
 function dateKey(date: Date): string {
