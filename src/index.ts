@@ -1,5 +1,5 @@
 import { GithubError, loadGithubActivity } from "./github";
-import { getCalendarTotal } from "./dates";
+import { getCalendarDays, getCalendarTotal } from "./dates";
 import { loadActivity, LastfmError, streakDays } from "./lastfm";
 import { renderActivitySvg, renderErrorSvg } from "./svg";
 import type { GraphDisplay, GraphTheme } from "./svg";
@@ -36,7 +36,8 @@ type Output =
       display: GraphDisplay;
     }
   | { format: "streak" }
-  | { format: "total" };
+  | { format: "total" }
+  | { format: "days" };
 
 interface ParsedRequest {
   source: ActivitySource;
@@ -140,18 +141,24 @@ export function createHandler(dependencies: HandlerDependencies = {}) {
                 200,
                 6 * 60 * 60,
               )
-            : await imageResponse(
-                renderActivitySvg(snapshot, {
-                  source,
-                  now,
-                  theme: output.format === "png" ? output.theme : undefined,
-                  display: output.display,
-                }),
-                output,
-                200,
-                6 * 60 * 60,
-                dependencies.rasterize,
-              );
+            : output.format === "days"
+              ? jsonResponse(
+                  getCalendarDays(snapshot.counts, now),
+                  200,
+                  6 * 60 * 60,
+                )
+              : await imageResponse(
+                  renderActivitySvg(snapshot, {
+                    source,
+                    now,
+                    theme: output.format === "png" ? output.theme : undefined,
+                    display: output.display,
+                  }),
+                  output,
+                  200,
+                  6 * 60 * 60,
+                  dependencies.rasterize,
+                );
       context.waitUntil(cache.put(cacheKey, response.clone()));
       return request.method === "HEAD"
         ? new Response(null, response)
@@ -202,6 +209,14 @@ function parseRequest(
       source,
       username: resource.slice(0, -"/total".length),
       output: { format: "total" },
+    };
+  }
+
+  if (resource.endsWith("/days")) {
+    return {
+      source,
+      username: resource.slice(0, -"/days".length),
+      output: { format: "days" },
     };
   }
 
@@ -298,20 +313,29 @@ function errorResponse(
   status: number,
   maxAge: number,
 ): Response {
-  return output.format === "streak" || output.format === "total"
+  return isJsonOutput(output)
     ? jsonResponse({ error: message }, status, maxAge)
     : svgResponse(renderErrorSvg(message, source), status, maxAge);
 }
 
+function isJsonOutput(
+  output: Output,
+): output is Extract<Output, { format: "streak" | "total" | "days" }> {
+  return (
+    output.format === "streak" ||
+    output.format === "total" ||
+    output.format === "days"
+  );
+}
+
 function cachePath(output: Output): string {
-  if (output.format === "streak") return "streak";
-  if (output.format === "total") return "total";
+  if (isJsonOutput(output)) return output.format;
   return `${output.format}/${output.format === "png" ? output.theme : "adaptive"}/${output.display}`;
 }
 
 async function imageResponse(
   svg: string,
-  output: Exclude<Output, { format: "streak" | "total" }>,
+  output: Exclude<Output, { format: "streak" | "total" | "days" }>,
   status: number,
   maxAge: number,
   rasterize = defaultRasterize,

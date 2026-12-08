@@ -1,6 +1,7 @@
 import {
   addUtcDays,
   CALENDAR_TIME_ZONE,
+  getCalendarDays,
   getCalendarRange,
   getCalendarTotal,
 } from "./dates";
@@ -66,8 +67,7 @@ export function renderActivitySvg(
     display = "full",
   } = options;
   const presentation = PRESENTATIONS[source];
-  const { start, end } = getCalendarRange(now);
-  const levels = getThresholds(Object.values(snapshot.counts));
+  const { start } = getCalendarRange(now);
   const { total } = getCalendarTotal(snapshot.counts, now);
   const cells: string[] = [];
   const minimal = display === "minimal";
@@ -81,16 +81,15 @@ export function renderActivitySvg(
         ? GRID_HEIGHT
         : LABELED_GRID_Y + GRID_HEIGHT + 2;
 
-  for (let offset = 0; offset < 53 * 7; offset += 1) {
-    const date = addUtcDays(start, offset);
-    if (date > end) break;
-    const dateKey = date.toISOString().slice(0, 10);
-    const count = snapshot.counts[dateKey] ?? 0;
+  for (const [offset, day] of getCalendarDays(
+    snapshot.counts,
+    now,
+  ).days.entries()) {
+    const { date, count, level } = day;
     const week = Math.floor(offset / 7);
     const weekday = offset % 7;
-    const level = getLevel(count, levels);
     cells.push(
-      `<rect class="day level-${level}" x="${gridX + week * (CELL + GAP)}" y="${gridY + weekday * (CELL + GAP)}" width="${CELL}" height="${CELL}" rx="2" data-date="${dateKey}" data-count="${count}"><title>${count} ${count === 1 ? presentation.unit : presentation.units} on ${formatDate(date)}</title></rect>`,
+      `<rect class="day level-${level}" x="${gridX + week * (CELL + GAP)}" y="${gridY + weekday * (CELL + GAP)}" width="${CELL}" height="${CELL}" rx="2" data-date="${date}" data-count="${count}"><title>${count} ${count === 1 ? presentation.unit : presentation.units} on ${formatDate(new Date(`${date}T00:00:00Z`))}</title></rect>`,
     );
   }
 
@@ -162,25 +161,6 @@ function renderMonthLabels(start: Date, gridX: number): string {
     previousMonth = month;
   }
   return labels.join("\n  ");
-}
-
-function getThresholds(values: number[]): [number, number, number] {
-  const nonzero = values.filter((value) => value > 0).sort((a, b) => a - b);
-  if (nonzero.length === 0) return [1, 2, 3];
-  return [0.25, 0.5, 0.75].map(
-    (quantile) => nonzero[Math.floor((nonzero.length - 1) * quantile)] ?? 1,
-  ) as [number, number, number];
-}
-
-function getLevel(
-  count: number,
-  [low, medium, high]: [number, number, number],
-): number {
-  if (count === 0) return 0;
-  if (count <= low) return 1;
-  if (count <= medium) return 2;
-  if (count <= high) return 3;
-  return 4;
 }
 
 function formatDate(date: Date): string {

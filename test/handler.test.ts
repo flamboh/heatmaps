@@ -150,6 +150,7 @@ describe("public handler", () => {
     "/listener.png?theme=dark",
     "/listener/streak",
     "/listener/total",
+    "/listener/days",
   ])("does not maintain the legacy Last.fm route %s", async (path) => {
     const fetcher = vi.fn<typeof fetch>();
     const response = await createHandler({
@@ -295,6 +296,131 @@ describe("public handler", () => {
     expect(cachedContext.waitUntil).not.toHaveBeenCalled();
   });
 
+  it("returns GitHub per-day counts and levels for the displayed range", async () => {
+    const context = testContext();
+    const cache = edgeCache();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          data: {
+            user: {
+              contributionsCollection: {
+                contributionCalendar: {
+                  weeks: [
+                    {
+                      contributionDays: [
+                        { date: "2025-07-12", contributionCount: 1 },
+                        { date: "2025-07-13", contributionCount: 1 },
+                        { date: "2026-07-13", contributionCount: 2 },
+                        { date: "2026-07-14", contributionCount: 5 },
+                        { date: "2026-07-15", contributionCount: 9 },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      ),
+    );
+    const handle = createHandler({
+      fetcher,
+      edgeCache: cache,
+      now: () => new Date("2026-07-15T23:59:59Z"),
+    });
+    const request = new Request("https://graph.example/github/octocat/days");
+    const response = await handle(request, testEnv(), context);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toContain("application/json");
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Cache-Control")).toContain("s-maxage=21600");
+    const body = (await response.json()) as {
+      from: string;
+      to: string;
+      days: Array<{ date: string; count: number; level: number }>;
+    };
+    expect(body.from).toBe("2025-07-13");
+    expect(body.to).toBe("2026-07-15");
+    expect(body.days).toHaveLength(368);
+    expect(body.days[0]).toEqual({ date: "2025-07-13", count: 1, level: 1 });
+    expect(body.days[1]).toEqual({ date: "2025-07-14", count: 0, level: 0 });
+    expect(body.days.slice(-3)).toEqual([
+      { date: "2026-07-13", count: 2, level: 2 },
+      { date: "2026-07-14", count: 5, level: 3 },
+      { date: "2026-07-15", count: 9, level: 4 },
+    ]);
+    expect(context.waitUntil).toHaveBeenCalledOnce();
+
+    const svg = await (
+      await handle(
+        new Request("https://graph.example/github/octocat.svg"),
+        testEnv(),
+        testContext(),
+      )
+    ).text();
+    const drawn = [
+      ...svg.matchAll(
+        /level-(\d)"[^>]*data-date="([^"]+)" data-count="(\d+)"/g,
+      ),
+    ].map(([, level, date, count]) => ({
+      date,
+      count: Number(count),
+      level: Number(level),
+    }));
+    expect(drawn).toEqual(body.days);
+
+    const cachedContext = testContext();
+    const cachedResponse = await handle(request, testEnv(), cachedContext);
+    expect(await cachedResponse.json()).toEqual(body);
+    expect(cachedContext.waitUntil).not.toHaveBeenCalled();
+  });
+
+  it("returns Last.fm per-day counts and levels for the displayed range", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        recenttracks: {
+          "@attr": { totalPages: "1" },
+          track: [
+            {
+              date: { uts: String(Date.parse("2026-07-15T06:59:59Z") / 1000) },
+            },
+            {
+              date: { uts: String(Date.parse("2026-07-15T07:00:00Z") / 1000) },
+            },
+            {
+              date: { uts: String(Date.parse("2026-07-15T12:00:00Z") / 1000) },
+            },
+          ],
+        },
+      }),
+    );
+    const response = await createHandler({
+      fetcher,
+      edgeCache: edgeCache(),
+      now: () => new Date("2026-07-15T23:59:59Z"),
+    })(
+      new Request("https://graph.example/lastfm/listener/days"),
+      testEnv(),
+      testContext(),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    const body = (await response.json()) as {
+      from: string;
+      to: string;
+      days: Array<{ date: string; count: number; level: number }>;
+    };
+    expect(body.from).toBe("2025-07-13");
+    expect(body.to).toBe("2026-07-15");
+    expect(body.days.slice(-2)).toEqual([
+      { date: "2026-07-14", count: 1, level: 1 },
+      { date: "2026-07-15", count: 2, level: 4 },
+    ]);
+  });
+
   it("supports GitHub PNG themes and display modes", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(() =>
       Promise.resolve(
@@ -413,7 +539,7 @@ describe("public handler", () => {
     expect(context.waitUntil).toHaveBeenCalledOnce();
   });
 
-  it.each(["streak", "total"])(
+  it.each(["streak", "total", "days"])(
     "returns JSON errors for %s requests",
     async (endpoint) => {
       const fetcher = vi.fn<typeof fetch>();
